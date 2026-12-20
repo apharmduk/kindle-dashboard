@@ -13,7 +13,7 @@ local URL = "https://apharmduk.github.io/kindle-dashboard/dashboard.png"
 local function fetch()
     if not NetworkMgr:isConnected() then return false end
     os.execute('(TMP="' .. IMG .. '.tmp.$$"; '
-        .. 'curl -sS -k --max-time 60 -o "$TMP" "' .. URL .. '" '
+        .. 'curl -sS -k --max-time 60 -o "$TMP" "' .. URL .. '?t=$(date +%s)" '
         .. '&& mv "$TMP" "' .. IMG .. '"; rm -f "$TMP") >/dev/null 2>&1 &')
     return true
 end
@@ -25,6 +25,14 @@ local function fetchWithRetry()
 end
 
 UIManager:scheduleIn(30, fetchWithRetry)
+
+-- Also refetch every 15 minutes while KOReader stays open,
+-- so a long reading session still picks up new images.
+local function periodic()
+    fetch()
+    UIManager:scheduleIn(900, periodic)
+end
+UIManager:scheduleIn(900, periodic)
 
 local orig_check = NetworkMgr.connectivityCheck
 function NetworkMgr:connectivityCheck(...)
