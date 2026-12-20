@@ -34,6 +34,27 @@ WX = {
     28: "夜間雷暴", 29: "雷暴", 30: "雷暴",
 }
 WEEKDAY = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"]
+WX_EN = {
+    0: "Clear night", 1: "Sunny", 2: "Partly cloudy", 3: "Partly cloudy",
+    5: "Mist", 6: "Fog", 7: "Cloudy", 8: "Overcast",
+    9: "Showers", 10: "Showers", 11: "Drizzle", 12: "Light rain",
+    13: "Heavy showers", 14: "Heavy showers", 15: "Heavy rain",
+    16: "Sleet", 17: "Sleet", 18: "Sleet",
+    19: "Hail", 20: "Hail", 21: "Hail",
+    22: "Light snow", 23: "Light snow", 24: "Light snow",
+    25: "Heavy snow", 26: "Heavy snow", 27: "Heavy snow",
+    28: "Thunderstorm", 29: "Thunderstorm", 30: "Thunderstorm",
+}
+WEEKDAY_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+MONTH_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def wx_text_en(code):
+    try:
+        return WX_EN.get(int(code), "-")
+    except (TypeError, ValueError):
+        return "-"
 
 
 def wx_text(code):
@@ -284,6 +305,125 @@ def render(now, hourly, daily, fx):
     return "\n".join(p)
 
 
+def _load_pil():
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        return Image, ImageDraw, ImageFont
+    except ImportError:
+        import subprocess
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "pillow"])
+        from PIL import Image, ImageDraw, ImageFont
+        return Image, ImageDraw, ImageFont
+
+
+def _font(ImageFont, size, bold=False):
+    names = (["DejaVuSans-Bold.ttf"] if bold else ["DejaVuSans.ttf"])
+    for base in ("/usr/share/fonts/truetype/dejavu/",
+                 "/usr/share/fonts/truetype/liberation/",
+                 "/usr/share/fonts/"):
+        for name in names:
+            path = base + name
+            if os.path.exists(path):
+                return ImageFont.truetype(path, size)
+    return ImageFont.load_default()
+
+
+def render_png(now, hourly, daily, fx, out_path):
+    """Render a 1072x1448 grayscale sleep-screen image (Paperwhite 10th gen)."""
+    Image, ImageDraw, ImageFont = _load_pil()
+    W, H, M = 1072, 1448, 56
+    img = Image.new("L", (W, H), 255)
+    d = ImageDraw.Draw(img)
+    today = now.date()
+    cur = None
+    for e in hourly:
+        if parse_time(e["time"]) <= now:
+            cur = e
+    hour0 = now.replace(minute=0, second=0, microsecond=0)
+    rows = [e for e in hourly if parse_time(e["time"]) >= hour0][:12]
+    days = [x for x in daily
+            if "daySignificantWeatherCode" in x
+            and parse_time(x["time"]).date() >= today][:5]
+
+    def text(x, y, s, size, bold=False, anchor="la"):
+        d.text((x, y), s, font=_font(ImageFont, size, bold), fill=0, anchor=anchor)
+
+    def rule(y, width=4):
+        d.line([(M, y), (W - M, y)], fill=0, width=width)
+
+    y = 40
+    text(M, y, "LEEDS", 64, bold=True)
+    text(W - M, y + 16, "%s %d %s" % (WEEKDAY_EN[now.weekday()], now.day,
+                                       MONTH_EN[now.month - 1]), 42, anchor="ra")
+    y += 84
+    text(M, y, "Updated %02d:%02d %s" % (now.hour, now.minute,
+                                         "BST" if now.dst() else "GMT"), 36)
+    y += 50
+    rule(y)
+    y += 24
+
+    if cur is None:
+        text(M, y, "Weather updating...", 54, bold=True)
+        y += 110
+    else:
+        text(M, y, "%s°C" % esc_num(cur.get("screenTemperature")), 170, bold=True)
+        cond = wx_text_en(cur.get("significantWeatherCode"))
+        text(W - M, y + 54, cond, 52, bold=True, anchor="ra")
+        y += 204
+        humidity = cur.get("screenRelativeHumidity", cur.get("relativeHumidity"))
+        text(M, y, "Feels %s°C    Humidity %s%%" % (
+            esc_num(cur.get("feelsLikeTemperature")), esc_num(humidity)), 42)
+        y += 56
+        text(M, y, "Rain %s%%    Wind %s km/h" % (
+            esc_num(cur.get("probOfPrecipitation")),
+            wind_kmh(cur.get("windSpeed10m"), None)), 42)
+        y += 72
+
+    rule(y)
+    y += 24
+    text(M, y, "NEXT 12 HOURS", 42, bold=True)
+    text(W - M, y + 6, "rain %", 34, anchor="ra")
+    y += 62
+    col_w = (W - 2 * M) // 2
+    for i, e in enumerate(rows):
+        cx = M + (i // 6) * col_w
+        cy = y + (i % 6) * 54
+        t = parse_time(e["time"])
+        text(cx, cy, "%02d:00  %s°  %s%%" % (
+            t.hour, esc_num(e.get("screenTemperature")),
+            esc_num(e.get("probOfPrecipitation"))), 40)
+    y += 6 * 54 + 16
+
+    rule(y)
+    y += 24
+    # bottom: 5 days (left) + FX (right), like the web v4 layout
+    text(M, y, "NEXT 5 DAYS", 40, bold=True)
+    text(M + col_w + 24, y, "HKD RATES", 40, bold=True)
+    y += 62
+    for i, x in enumerate(days):
+        t = parse_time(x["time"])
+        cy = y + i * 54
+        hi = x.get("dayMaxScreenTemperature", x.get("maxScreenAirTemp"))
+        lo = x.get("nightMinScreenTemperature", x.get("minScreenAirTemp"))
+        text(M, cy, "%s %d/%d" % (WEEKDAY_EN[t.weekday()], t.day, t.month), 36, bold=True)
+        text(M + 224, cy, "%s°/%s°" % (esc_num(hi), esc_num(lo)), 38)
+    # day conditions on a second line would overflow; keep hi/lo only above
+    for i, (label, val) in enumerate((("1 GBP", "%.3f" % fx["gbp"]),
+                                      ("1 EUR", "%.3f" % fx["eur"]),
+                                      ("100 JPY", "%.2f" % fx["jpy100"]))):
+        cy = y + i * 54
+        text(M + col_w + 24, cy, label, 40, bold=True)
+        text(W - M, cy, val, 40, anchor="ra")
+    text(M + col_w + 24, y + 3 * 54 + 6, "HKD per unit", 32)
+    y += 5 * 54 + 10
+
+    y = H - 66
+    rule(y - 16, width=3)
+    text(M, y, "Met Office · Frankfurter · hourly", 30)
+    img.save(out_path, optimize=True)
+    return os.path.getsize(out_path)
+
+
 def main():
     now = datetime.now(TZ)
     key = os.environ.get("METOFFICE_API_KEY", "").strip()
@@ -309,6 +449,11 @@ def main():
     with open(os.path.join(HERE, "index.html"), "w", encoding="utf-8") as f:
         f.write(html)
     print("wrote index.html (%d bytes)" % len(html.encode("utf-8")))
+    try:
+        size = render_png(now, hourly, daily, fx, os.path.join(HERE, "dashboard.png"))
+        print("wrote dashboard.png (%d bytes)" % size)
+    except Exception as e:
+        print("dashboard.png failed (page still updated): %s" % e, file=sys.stderr)
 
 
 if __name__ == "__main__":
