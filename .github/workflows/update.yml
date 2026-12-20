@@ -3,7 +3,7 @@ name: Hourly dashboard update
 on:
   schedule:
     # every hour at :07 UTC
-    - cron: '*/15 * * * *'
+    - cron: '3,18,33,48 * * * *'
   workflow_dispatch:
 
 jobs:
