@@ -27,5 +27,5 @@ jobs:
         run: |
           git config user.name "kindle-dashboard"
           git config user.email "kindle-dashboard@users.noreply.github.com"
-          git add index.html
+          git add index.html dashboard.png
           git diff --cached --quiet || (git commit -m "Hourly dashboard update" && git push)
